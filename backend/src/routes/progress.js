@@ -11,11 +11,22 @@ const logger = require('../utils/logger');
 
 const router = express.Router();
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Middleware to get current user (simplified - in production use JWT)
 const getCurrentUser = async (req, res, next) => {
   // For now, we'll use a simple session lookup
   // In production, this would verify JWT
   const sessionId = req.headers['x-session-id'] || req.cookies?.session_id;
+
+  // Reject malformed session ids before they reach Postgres: a non-UUID
+  // string makes `WHERE id = $1` throw "invalid input syntax for type uuid"
+  // and the request fails with a 500 instead of being treated as anonymous.
+  if (sessionId && !UUID_RE.test(sessionId)) {
+    req.userId = null;
+    req.sessionId = null;
+    return next();
+  }
   
   if (!sessionId) {
     // Return null for anonymous users
@@ -153,12 +164,21 @@ router.post('/me/progress', [
       });
     }
 
-    // Upsert progress
+    // Upsert progress.
+    // The conflict target must match how the row is identified: logged-in
+    // users by (user_id, tutorial_id), anonymous users by
+    // (session_id, tutorial_id) — the schema has a UNIQUE constraint on
+    // each pair. The old code always used (user_id, tutorial_id), so an
+    // anonymous save (user_id NULL) never matched the conflict target and
+    // the second save for the same tutorial hit the
+    // UNIQUE(session_id, tutorial_id) constraint and failed with a 409.
+    // (conflictTarget is a code-controlled literal, never user input.)
+    const conflictTarget = req.userId ? '(user_id, tutorial_id)' : '(session_id, tutorial_id)';
     const query = `
       INSERT INTO user_progress (user_id, session_id, tutorial_id, current_step, completed_at, time_spent_seconds, last_accessed_at)
       VALUES ($1, $2, $3, $4, $5, $6, NOW())
-      ON CONFLICT (user_id, tutorial_id) 
-        DO UPDATE SET 
+      ON CONFLICT ${conflictTarget}
+        DO UPDATE SET
           current_step = COALESCE($4, user_progress.current_step),
           completed_at = COALESCE($5, user_progress.completed_at),
           time_spent_seconds = user_progress.time_spent_seconds + COALESCE($6, 0),
