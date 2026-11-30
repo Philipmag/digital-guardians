@@ -7,6 +7,7 @@
  */
 
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
@@ -16,7 +17,19 @@ const logger = require('../utils/logger');
 
 const router = express.Router();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-in-production';
+// JWT_SECRET must come from the environment. There used to be a hardcoded
+// fallback value here; anyone who read the repo could forge valid tokens
+// with it, so it was removed. In production the server refuses to start
+// without one. In development an ephemeral random secret is generated
+// (tokens stop working on restart) so `npm run dev` still works.
+let JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET must be set in production (see backend/.env.example)');
+  }
+  JWT_SECRET = crypto.randomBytes(32).toString('hex');
+  console.warn('[auth] JWT_SECRET not set — using an ephemeral dev-only secret; tokens will not survive a restart.');
+}
 const JWT_EXPIRY = process.env.JWT_EXPIRY || '15m';
 const REFRESH_EXPIRY_DAYS = 30;
 
