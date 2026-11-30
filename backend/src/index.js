@@ -21,7 +21,7 @@ const authRoutes = require('./routes/auth');
 const progressRoutes = require('./routes/progress');
 
 // Import middleware
-const rateLimiter = require('./middleware/rateLimiter');
+const { apiLimiter } = require('./middleware/rateLimiter');
 const errorHandler = require('./middleware/errorHandler');
 const logger = require('./utils/logger');
 
@@ -93,7 +93,10 @@ app.use((req, res, next) => {
 // ============================================================================
 
 // Apply rate limiting to all requests
-app.use(rateLimiter);
+// NOTE: rateLimiter.js exports { apiLimiter, analyzeLimiter, ttsLimiter };
+// passing the whole module object to app.use() crashes Express at startup
+// ("argument handler must be a function"), so use the named limiter.
+app.use(apiLimiter);
 
 // ============================================================================
 // ROUTES
