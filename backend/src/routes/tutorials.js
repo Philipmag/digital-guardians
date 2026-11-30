@@ -19,6 +19,11 @@ router.get('/', async (req, res, next) => {
   try {
     const { category, difficulty, limit = 20, offset = 0 } = req.query;
 
+    // Sanitize pagination: a non-numeric limit/offset (e.g. ?limit=abc) made
+    // parseInt() return NaN, which Postgres rejects and the request 500s.
+    const limitNum = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
+    const offsetNum = Math.max(parseInt(offset, 10) || 0, 0);
+
     let query = `
       SELECT id, title, description, category, difficulty, duration_minutes, 
              thumbnail_url, has_audio, has_quiz, popularity_score, created_at, updated_at
@@ -42,17 +47,25 @@ router.get('/', async (req, res, next) => {
     }
 
     query += ` ORDER BY popularity_score DESC, sort_order ASC LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
-    params.push(parseInt(limit), parseInt(offset));
+    params.push(limitNum, offsetNum);
 
     const result = await db.query(query, params);
 
-    // Get total count
+    // Get total count — must apply the SAME filters as the list query.
+    // The old code only applied `category`, so filtering by difficulty
+    // returned a total for all difficulties and `has_more` was wrong.
     let countQuery = `SELECT COUNT(*) FROM tutorials WHERE is_published = true`;
+    const countParams = [];
     if (category) {
-      countQuery += ` AND category = $1`;
+      countParams.push(category);
+      countQuery += ` AND category = $${countParams.length}`;
     }
-    
-    const countResult = await db.query(countQuery, category ? [category] : []);
+    if (difficulty) {
+      countParams.push(difficulty);
+      countQuery += ` AND difficulty = $${countParams.length}`;
+    }
+
+    const countResult = await db.query(countQuery, countParams);
     const total = parseInt(countResult.rows[0].count);
 
     res.json({
@@ -75,9 +88,9 @@ router.get('/', async (req, res, next) => {
         })),
         pagination: {
           total,
-          limit: parseInt(limit),
-          offset: parseInt(offset),
-          has_more: parseInt(offset) + result.rows.length < total,
+          limit: limitNum,
+          offset: offsetNum,
+          has_more: offsetNum + result.rows.length < total,
         },
       },
       meta: {
