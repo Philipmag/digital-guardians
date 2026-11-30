@@ -20,6 +20,12 @@ const AccessibilityController = {
      * Initialize accessibility controls
      */
     init() {
+        // Guard against double-initialization: this file auto-initializes on
+        // DOMContentLoaded AND learning.js calls init() again. Without this
+        // guard the toggle buttons get two click handlers and each click
+        // fires twice (e.g. contrast turns on then straight back off).
+        if (this._initialized) return;
+        this._initialized = true;
         this.loadPreferences();
         this.bindEvents();
         this.applyPreferences();
