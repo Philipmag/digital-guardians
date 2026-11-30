@@ -95,8 +95,11 @@ const ScamDetectionEngine = {
             /valued customer/i
         ],
         grammar: [
-            /\s{2,}/g,
-            /[!?]{2,}/g
+            // NOTE: no /g/ flag here on purpose. These patterns are only ever
+            // used with .test(), and a global regex keeps .lastIndex between
+            // calls, so repeated analyses would alternate true/false.
+            /\s{2,}/,
+            /[!?]{2,}/
         ],
         threats: [
             /will be arrested/i,
@@ -350,7 +353,10 @@ const UIController = {
             }
         };
 
-        const data = verdictData[results.verdict];
+        // analyze() can return verdict 'insufficient' (empty message), which
+        // has no entry above; without a fallback `data` is undefined and the
+        // next line throws. Treat it as a warning, not a crash.
+        const data = verdictData[results.verdict] || verdictData.warning;
 
         const html = `
             <div class="result-card ${data.class}" role="alert">
@@ -630,132 +636,13 @@ const AudioController = {
 };
 
 // ============================================================================
-// ACCESSIBILITY CONTROLLER
-// ============================================================================
-
-const AccessibilityController = {
-    settings: {
-        largeText: false,
-        highContrast: false,
-        audioEnabled: false
-    },
-
-    /**
-     * Initialize accessibility settings
-     */
-    init() {
-        this.loadSettings();
-        this.applySettings();
-        this.bindEvents();
-    },
-
-    /**
-     * Load settings from storage
-     */
-    loadSettings() {
-        const saved = localStorage.getItem('dg_accessibility');
-        if (saved) {
-            try {
-                this.settings = JSON.parse(saved);
-            } catch (e) {
-                console.log('Could not load accessibility settings');
-            }
-        }
-    },
-
-    /**
-     * Save settings to storage
-     */
-    saveSettings() {
-        localStorage.setItem('dg_accessibility', JSON.stringify(this.settings));
-    },
-
-    /**
-     * Apply current settings to the page
-     */
-    applySettings() {
-        // Large text
-        document.body.classList.toggle('large-text', this.settings.largeText);
-        document.getElementById('textSizeBtn')?.setAttribute('aria-pressed', this.settings.largeText);
-
-        // High contrast
-        document.body.classList.toggle('high-contrast', this.settings.highContrast);
-        document.getElementById('contrastBtn')?.setAttribute('aria-pressed', this.settings.highContrast);
-
-        // Audio
-        localStorage.setItem('dg_audio_enabled', this.settings.audioEnabled);
-        document.getElementById('audioToggleBtn')?.setAttribute('aria-pressed', this.settings.audioEnabled);
-    },
-
-    /**
-     * Bind accessibility control events
-     */
-    bindEvents() {
-        // Text size toggle
-        const textSizeBtn = document.getElementById('textSizeBtn');
-        if (textSizeBtn) {
-            textSizeBtn.addEventListener('click', () => {
-                this.settings.largeText = !this.settings.largeText;
-                this.saveSettings();
-                this.applySettings();
-            });
-        }
-
-        // Contrast toggle
-        const contrastBtn = document.getElementById('contrastBtn');
-        if (contrastBtn) {
-            contrastBtn.addEventListener('click', () => {
-                this.settings.highContrast = !this.settings.highContrast;
-                this.saveSettings();
-                this.applySettings();
-            });
-        }
-
-        // Audio toggle
-        const audioBtn = document.getElementById('audioToggleBtn');
-        if (audioBtn) {
-            audioBtn.addEventListener('click', () => {
-                this.settings.audioEnabled = !this.settings.audioEnabled;
-                this.saveSettings();
-                this.applySettings();
-                
-                if (this.settings.audioEnabled && !AudioController.isPlaying) {
-                    this.announceAudioEnabled();
-                }
-            });
-        }
-    },
-
-    /**
-     * Announce audio is enabled
-     */
-    announceAudioEnabled() {
-        if (this.settings.audioEnabled) {
-            const announcement = document.createElement('div');
-            announcement.setAttribute('aria-live', 'polite');
-            announcement.style.cssText = 'position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden;';
-            announcement.textContent = 'Audio narration enabled. Results will be read aloud.';
-            document.body.appendChild(announcement);
-            setTimeout(() => announcement.remove(), 5000);
-        }
-    },
-
-    /**
-     * Get current settings
-     * @returns {object}
-     */
-    getSettings() {
-        return this.settings;
-    }
-};
-
-// ============================================================================
 // MAIN APPLICATION
 // ============================================================================
 
 document.addEventListener('DOMContentLoaded', () => {
     // Initialize controllers
-    AccessibilityController.init();
+    // AccessibilityController lives in accessibility.js and auto-initializes
+    // itself; do not call init() again here (it would double-bind the buttons).
     AudioController.init();
 
     // Mobile navigation toggle
@@ -814,7 +701,7 @@ document.addEventListener('DOMContentLoaded', () => {
             UIController.displayResults(results);
 
             // Read results aloud if audio is enabled
-            if (AccessibilityController.getSettings().audioEnabled) {
+            if (AccessibilityController.state.audioEnabled) {
                 const resultsText = `Analysis complete. ${results.verdict === 'safe' ? 'This message appears safe' : results.verdict === 'warning' ? 'This message may be a scam, please be careful' : 'This message appears to be a scam'}. ${results.reassurance}`;
                 AudioController.speak(resultsText);
             }
@@ -838,6 +725,7 @@ window.printResults = function() {
  */
 window.resetAccessibility = function() {
     localStorage.removeItem('dg_accessibility');
+    localStorage.removeItem('dg-accessibility');
     localStorage.removeItem('dg_audio_enabled');
     localStorage.removeItem('dg_audio_rate');
     location.reload();
